@@ -382,10 +382,7 @@
         <img id="qrImg" alt="QR" class="w-56 h-56 border border-gray-200 rounded-xl bg-white" />
         <div id="qrText" class="text-xs font-mono font-bold text-gray-900 text-center break-all"></div>
       </div>
-      <div class="grid grid-cols-2 gap-2">
-        <button id="qrPng" class="bg-gray-900 text-white text-xs font-bold py-2.5 rounded-xl">⬇ Скачать PNG</button>
-        <button id="qrPrintOne" class="bg-indigo-600 text-white text-xs font-bold py-2.5 rounded-xl">🖨 Печать</button>
-      </div>
+      <button id="qrPrintOne" class="w-full bg-indigo-600 text-white text-xs font-bold py-2.5 rounded-xl">🖨 Печать</button>
       <button id="qrPrintAll" class="w-full bg-emerald-600 text-white text-xs font-bold py-2.5 rounded-xl">🖨 Печать всех QR (A4)</button>
     </div>
   </div>
@@ -2193,19 +2190,6 @@
     E("openQrGenBtn").addEventListener("click", () => openQrGen(null));
     E("qrEmpSearch").addEventListener("input", renderQrGen);
     E("qrCompany").addEventListener("input", renderQrGen);
-    E("qrPng").addEventListener("click", () => {
-      const emp = qrEmp(); if (!emp) return;
-      const t = qrTextFor(emp), img = new Image();
-      img.onload = () => {
-        const c = document.createElement("canvas"); c.width = 520; c.height = 600;
-        const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 520, 600);
-        x.imageSmoothingEnabled = false; x.drawImage(img, 30, 20, 460, 460);
-        x.fillStyle = "#111"; x.font = "bold 26px monospace"; x.textAlign = "center";
-        x.fillText(emp.zz, 260, 530); x.font = "22px sans-serif"; x.fillText(cleanEmployeeName(emp.name), 260, 566);
-        const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = emp.zz + ".png"; a.click();
-      };
-      img.src = qrUrl(t, 10);
-    });
     const qrCard = emp => `<div class="card"><img src="${qrUrl(qrTextFor(emp), 8)}" /><div class="zz">${emp.zz}</div><div>${cleanEmployeeName(emp.name)}</div></div>`;
     const qrPrintCss = `<style>@page{size:A4;margin:10mm}body{font-family:Arial,sans-serif;margin:0}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6mm}.card{text-align:center;border:1px dashed #999;padding:3mm;break-inside:avoid;font-size:9pt}.card img{width:38mm;height:38mm}.zz{font-weight:bold;font-family:monospace;font-size:11pt}.one{display:flex;justify-content:center;padding-top:20mm}.one .card{border:none;font-size:16pt}.one img{width:90mm;height:90mm}.one .zz{font-size:22pt}</style>`;
     async function deliverPdf(doc, name) {
@@ -2217,8 +2201,8 @@
       const J = window.jspdf && window.jspdf.jsPDF; if (!J || !window.qrcode) return toast("PDF: библиотека не загрузилась. Проверьте интернет и обновите страницу.");
       qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
       const doc = new J({ unit: "mm", format: "a4" }), lat = t => String(t || "").replace(/[^\x20-\xFF]/g, "?");
-      const cols = single ? 1 : 4, cw = single ? 140 : 46, ch = single ? 170 : 50, qs = single ? 110 : 36, perRow = cols, perPage = single ? 1 : 20;
-      const x0 = (210 - cols * cw) / 2, y0 = single ? 30 : 12;
+      const cols = single ? 1 : 4, cw = single ? 140 : 47, ch = single ? 170 : 54, qs = single ? 110 : 38, perRow = cols, perPage = single ? 1 : 20;
+      const x0 = (210 - cols * cw) / 2 + (single ? 0 : 0.5), y0 = single ? 30 : 10;
       list.forEach((emp, i) => {
         if (i && i % perPage === 0) doc.addPage();
         const k = i % perPage, cx = x0 + (k % perRow) * cw, cy = y0 + Math.floor(k / perRow) * ch;
@@ -2226,9 +2210,9 @@
         const n = q.getModuleCount(), quiet = 2, m = qs / (n + quiet * 2), qx = cx + (cw - qs) / 2, qy = cy + 2;
         doc.setFillColor(0, 0, 0);
         for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) doc.rect(qx + (c + quiet) * m, qy + (r + quiet) * m, m + 0.03, m + 0.03, "F");
-        doc.setFont("courier", "bold"); doc.setFontSize(single ? 30 : 10); doc.text(emp.zz, cx + cw / 2, qy + qs + (single ? 14 : 4.5), { align: "center" });
-        doc.setFont("helvetica", "normal"); doc.setFontSize(single ? 20 : 7.5); doc.text(lat(cleanEmployeeName(emp.name)), cx + cw / 2, qy + qs + (single ? 26 : 8.5), { align: "center", maxWidth: cw - 2 });
-        if (!single) { doc.setDrawColor(150); doc.setLineDashPattern([1, 1], 0); doc.rect(cx + 0.5, cy, cw - 1, ch - 2); doc.setLineDashPattern([], 0); }
+        doc.setFont("courier", "bold"); doc.setFontSize(single ? 30 : 11); doc.text(emp.zz, cx + cw / 2, qy + qs + (single ? 14 : 4.5), { align: "center" });
+        doc.setFont("helvetica", "normal"); doc.setFontSize(single ? 20 : 9); doc.text(lat(cleanEmployeeName(emp.name)), cx + cw / 2, qy + qs + (single ? 26 : 9.2), { align: "center", maxWidth: cw - 2 });
+        if (!single) { doc.setDrawColor(150); doc.setLineDashPattern([1, 1], 0); doc.rect(cx + 1, cy, cw - 2, ch - 2); doc.setLineDashPattern([], 0); }
       });
       return deliverPdf(doc, single ? `${list[0].zz}.pdf` : "SKAYN_QR.pdf");
     }
