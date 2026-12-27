@@ -2118,7 +2118,18 @@
     }
     const blobToB64 = blob => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
     function printHtml(html) {
-      // печать через скрытый iframe: не зависит от блокировщика всплывающих окон
+      const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+      if (mobile) {
+        // на телефоне печать из скрытого iframe не работает: открываем отдельную вкладку с кнопкой «Печать»
+        const w = window.open("", "_blank");
+        if (w) {
+          const bar = '<style>.noprint{position:sticky;top:0;background:#111827;padding:10px;text-align:center;z-index:9}.noprint button{font:700 16px Arial;padding:12px 22px;border:0;border-radius:12px;background:#fbbf24;color:#111}@media print{.noprint{display:none}}</style><div class="noprint"><button onclick="window.print()">🖨 Печать / Сохранить PDF</button></div>';
+          w.document.open(); w.document.write(/<body/i.test(html) ? html.replace(/<body[^>]*>/i, m => m + bar) : html + bar); w.document.close();
+          return;
+        }
+        toast("Разрешите всплывающие окна для этого сайта (Настройки Safari).");
+      }
+      // компьютер: печать через скрытый iframe, без блокировщика всплывающих окон
       const old = document.getElementById("printFrame"); if (old) old.remove();
       const f = document.createElement("iframe");
       f.id = "printFrame"; f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0";
@@ -2287,7 +2298,7 @@
     }
 
     // Автопоиск листа: светлое пятно на тёмном фоне → четырёхугольник [TL, TR, BR, BL] в пикселях; null — если не нашли
-    function detectQuad(d, w, h) {
+    function detectQuad(d, w, h, fast) {
       const n = w * h, g = new Float32Array(n);
       for (let i = 0, p = 0; i < n; i++, p += 4) g[i] = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
       const r = Math.max(2, Math.round(w / 45));
@@ -2304,63 +2315,98 @@
         if (v > bestV) { bestV = v; thr = t; mBb = mB; mFb = mF; }
       }
       if (mFb - mBb < 30) return null;                       // нет контраста: лист не отличить от фона
-      const lab = new Int32Array(n), stack = new Int32Array(n);
-      let best = 0, bestScore = 0, bestArea = 0, id = 0;
-      for (let s = 0; s < n; s++) {
-        if (lab[s] || b[s] <= thr) continue;
-        id++; let sp = 0, area = 0, sx = 0, sy = 0;
-        stack[sp++] = s; lab[s] = id;
-        while (sp) {
-          const p = stack[--sp], x = p % w, y = (p / w) | 0;
-          area++; sx += x; sy += y;
-          if (x > 0 && !lab[p - 1] && b[p - 1] > thr) { lab[p - 1] = id; stack[sp++] = p - 1; }
-          if (x < w - 1 && !lab[p + 1] && b[p + 1] > thr) { lab[p + 1] = id; stack[sp++] = p + 1; }
-          if (y > 0 && !lab[p - w] && b[p - w] > thr) { lab[p - w] = id; stack[sp++] = p - w; }
-          if (y < h - 1 && !lab[p + w] && b[p + w] > thr) { lab[p + w] = id; stack[sp++] = p + w; }
+      const arr = []; for (let i = 0; i < n; i++) if (b[i] > thr) arr.push(b[i]);
+      arr.sort((x, y) => x - y); const P = arr[Math.floor(arr.length * 0.75)] || 0;
+      const cands = [];                                      // кандидаты порога: от Otsu до ~85% яркости бумаги
+      if (fast) cands.push(Math.max(thr, Math.round(0.72 * P)));
+      else { const hi = Math.max(thr, Math.round(0.85 * P)); for (let k = 0; k <= 7; k++) cands.push(Math.round(thr + (hi - thr) * k / 7)); }
+      const stack = new Int32Array(n);
+      const found = [];
+      for (const th of cands) {
+        const L = new Int32Array(n); let bi = 0, bScore = 0, bArea = 0, id = 0;
+        for (let s0 = 0; s0 < n; s0++) {
+          if (L[s0] || b[s0] <= th) continue;
+          id++; let sp = 0, area = 0, sx = 0, sy = 0;
+          stack[sp++] = s0; L[s0] = id;
+          while (sp) {
+            const p = stack[--sp], x = p % w, y = (p / w) | 0;
+            area++; sx += x; sy += y;
+            if (x > 0 && !L[p - 1] && b[p - 1] > th) { L[p - 1] = id; stack[sp++] = p - 1; }
+            if (x < w - 1 && !L[p + 1] && b[p + 1] > th) { L[p + 1] = id; stack[sp++] = p + 1; }
+            if (y > 0 && !L[p - w] && b[p - w] > th) { L[p - w] = id; stack[sp++] = p - w; }
+            if (y < h - 1 && !L[p + w] && b[p + w] > th) { L[p + w] = id; stack[sp++] = p + w; }
+          }
+          const dist = Math.hypot(sx / area - w / 2, sy / area - h / 2) / Math.hypot(w / 2, h / 2);
+          const score = area * (1 - 0.5 * dist);
+          if (score > bScore) { bScore = score; bi = id; bArea = area; }
         }
-        const dist = Math.hypot(sx / area - w / 2, sy / area - h / 2) / Math.hypot(w / 2, h / 2);
-        const score = area * (1 - 0.5 * dist);
-        if (score > bestScore) { bestScore = score; best = id; bestArea = area; }
+        if (!bi || bArea < 0.08 * n || bArea > 0.93 * n) continue;
+        found.push({ L, bi });
       }
-      if (!best || bestArea < 0.08 * n || bestArea > 0.93 * n) return null;
-      const pts = [];
-      for (let y = 0; y < h; y++) {
-        let a = -1, c = -1;
-        for (let x = 0; x < w; x++) if (lab[y * w + x] === best) { if (a < 0) a = x; c = x; }
-        if (a >= 0) { pts.push([a, y], [c, y]); }
-      }
-      for (let x = 0; x < w; x++) {
-        let a = -1, c = -1;
-        for (let y = 0; y < h; y++) if (lab[y * w + x] === best) { if (a < 0) a = y; c = y; }
-        if (a >= 0) { pts.push([x, a], [x, c]); }
-      }
-      pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
-      const cross = (o, a, c) => (a[0] - o[0]) * (c[1] - o[1]) - (a[1] - o[1]) * (c[0] - o[0]);
-      const lo = [], up = [];
-      for (const p of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
-      for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
-      const hull = lo.slice(0, -1).concat(up.slice(0, -1));
-      if (hull.length < 4) return null;
-      // 4 угла: самая длинная диагональ + самые дальние точки по обе стороны от неё (любой поворот листа)
-      let pa = 0, pb = 1, far = -1;
-      for (let i = 0; i < hull.length; i++) for (let j = i + 1; j < hull.length; j++) {
-        const dd = (hull[i][0] - hull[j][0]) ** 2 + (hull[i][1] - hull[j][1]) ** 2;
-        if (dd > far) { far = dd; pa = i; pb = j; }
-      }
-      const A = hull[pa], B = hull[pb];
-      let c1 = null, c2 = null, m1 = 0, m2 = 0;
-      for (const p of hull) { const s = cross(A, B, p); if (s > m1) { m1 = s; c1 = p; } else if (-s > m2) { m2 = -s; c2 = p; } }
-      if (!c1 || !c2) return null;
-      const cx = (A[0] + B[0] + c1[0] + c2[0]) / 4, cy = (A[1] + B[1] + c1[1] + c2[1]) / 4;
-      let q = [A, c1, B, c2].sort((p, r) => Math.atan2(p[1] - cy, p[0] - cx) - Math.atan2(r[1] - cy, r[0] - cx));
-      let k0 = 0; q.forEach((p, i) => { if (p[0] + p[1] < q[k0][0] + q[k0][1]) k0 = i; });
-      q = q.slice(k0).concat(q.slice(0, k0));                 // порядок: TL, TR, BR, BL
-      let area2 = 0; for (let i = 0; i < 4; i++) { const a = q[i], c = q[(i + 1) % 4]; area2 += a[0] * c[1] - c[0] * a[1]; }
-      let sgn = 0, convex = true;
-      for (let i = 0; i < 4; i++) { const c = cross(q[i], q[(i + 1) % 4], q[(i + 2) % 4]); if (c) { if (!sgn) sgn = Math.sign(c); else if (Math.sign(c) !== sgn) convex = false; } }
-      const minSide = Math.min(...q.map((p, i) => Math.hypot(p[0] - q[(i + 1) % 4][0], p[1] - q[(i + 1) % 4][1])));
-      if (!convex || Math.abs(area2) / 2 < 0.1 * n || minSide < 0.12 * Math.min(w, h)) return null;
-      return q;
+      if (!found.length) return null;
+      // опора рамки: доля точек сторон рамки, рядом с которыми есть пиксели найденной области (у «просочившегося» дерева опоры нет)
+      const rr = Math.max(2, Math.round(0.02 * Math.min(w, h)));
+      const support = (q, L, bi) => {
+        let ok = 0, tot = 0;
+        for (let i = 0; i < 4; i++) {
+          const A = q[i], B = q[(i + 1) % 4];
+          for (let k = 1; k < 40; k++) {
+            const px = Math.round(A[0] + (B[0] - A[0]) * k / 40), py = Math.round(A[1] + (B[1] - A[1]) * k / 40); tot++;
+            let hit = false;
+            for (let dy = -rr; dy <= rr && !hit; dy++) for (let dx = -rr; dx <= rr; dx++) { const x = px + dx, y = py + dy; if (x >= 0 && y >= 0 && x < w && y < h && L[y * w + x] === bi) { hit = true; break; } }
+            if (hit) ok++;
+          }
+        }
+        return ok / tot;
+      };
+      const quadOf = (lab, best) => {
+        const pts = [];
+        for (let y = 0; y < h; y++) {
+          let a = -1, c = -1;
+          for (let x = 0; x < w; x++) if (lab[y * w + x] === best) { if (a < 0) a = x; c = x; }
+          if (a >= 0) { pts.push([a, y], [c, y]); }
+        }
+        for (let x = 0; x < w; x++) {
+          let a = -1, c = -1;
+          for (let y = 0; y < h; y++) if (lab[y * w + x] === best) { if (a < 0) a = y; c = y; }
+          if (a >= 0) { pts.push([x, a], [x, c]); }
+        }
+        pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+        const cross = (o, a, c) => (a[0] - o[0]) * (c[1] - o[1]) - (a[1] - o[1]) * (c[0] - o[0]);
+        const lo = [], up = [];
+        for (const p of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+        for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+        const hull = lo.slice(0, -1).concat(up.slice(0, -1));
+        if (hull.length < 4) return null;
+        // 4 угла: самая длинная диагональ + самые дальние точки по обе стороны от неё (любой поворот листа)
+        let pa = 0, pb = 1, far = -1;
+        for (let i = 0; i < hull.length; i++) for (let j = i + 1; j < hull.length; j++) {
+          const dd = (hull[i][0] - hull[j][0]) ** 2 + (hull[i][1] - hull[j][1]) ** 2;
+          if (dd > far) { far = dd; pa = i; pb = j; }
+        }
+        const A = hull[pa], B = hull[pb];
+        let c1 = null, c2 = null, m1 = 0, m2 = 0;
+        for (const p of hull) { const s = cross(A, B, p); if (s > m1) { m1 = s; c1 = p; } else if (-s > m2) { m2 = -s; c2 = p; } }
+        if (!c1 || !c2) return null;
+        const cx = (A[0] + B[0] + c1[0] + c2[0]) / 4, cy = (A[1] + B[1] + c1[1] + c2[1]) / 4;
+        let q = [A, c1, B, c2].sort((p, r) => Math.atan2(p[1] - cy, p[0] - cx) - Math.atan2(r[1] - cy, r[0] - cx));
+        let k0 = 0; q.forEach((p, i) => { if (p[0] + p[1] < q[k0][0] + q[k0][1]) k0 = i; });
+        q = q.slice(k0).concat(q.slice(0, k0));                 // порядок: TL, TR, BR, BL
+        let area2 = 0; for (let i = 0; i < 4; i++) { const a = q[i], c = q[(i + 1) % 4]; area2 += a[0] * c[1] - c[0] * a[1]; }
+        let sgn = 0, convex = true;
+        for (let i = 0; i < 4; i++) { const c = cross(q[i], q[(i + 1) % 4], q[(i + 2) % 4]); if (c) { if (!sgn) sgn = Math.sign(c); else if (Math.sign(c) !== sgn) convex = false; } }
+        const minSide = Math.min(...q.map((p, i) => Math.hypot(p[0] - q[(i + 1) % 4][0], p[1] - q[(i + 1) % 4][1])));
+        if (!convex || Math.abs(area2) / 2 < 0.1 * n || minSide < 0.12 * Math.min(w, h)) return null;
+        const ex = 1.012; // высокий порог чуть «съедает» край: слегка расширяем рамку наружу
+        q = q.map(p => [Math.max(0, Math.min(w - 1, cx + (p[0] - cx) * ex)), Math.max(0, Math.min(h - 1, cy + (p[1] - cy) * ex))]);
+        return q;
+      };
+      const res = [];
+      for (const c of found) { const q = quadOf(c.L, c.bi); if (q) res.push({ q, sup: support(q, c.L, c.bi) }); }
+      if (!res.length) return null;
+      const mx = Math.max(...res.map(r => r.sup));
+      const good = res.filter(r => r.sup >= mx - 0.01), fq = good[Math.floor((good.length - 1) / 2)].q;   // из лучших по опоре берём среднюю по порогу
+      return fq;
     }
 
     // Фильтры документа на RGBA-данных (на месте): orig — без изменений, doc — выровнять тени + контраст, bw — чёрно-белый
@@ -2480,7 +2526,7 @@
       const W = 160, H = Math.max(40, Math.round(160 * v.videoHeight / v.videoWidth));
       scSmall.width = W; scSmall.height = H;
       const x = scSmall.getContext("2d", { willReadFrequently: true }); x.drawImage(v, 0, 0, W, H);
-      const q = detectQuad(x.getImageData(0, 0, W, H).data, W, H), nq = q ? q.map(p => [p[0] / W, p[1] / H]) : null;
+      const q = detectQuad(x.getImageData(0, 0, W, H).data, W, H, true), nq = q ? q.map(p => [p[0] / W, p[1] / H]) : null;
       if (nq && SC.last && nq.every((p, i) => Math.hypot(p[0] - SC.last[i][0], p[1] - SC.last[i][1]) < 0.03)) SC.stable++; else SC.stable = 0;
       SC.last = nq;
       scDrawLive(nq, SC.stable >= 3);
