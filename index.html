@@ -896,6 +896,10 @@
           const data = await response.json().catch(() => ({}));
           if (!response.ok) {
             const msg = data?.error?.message || `HTTP ${response.status}`;
+            if (response.status === 429 || response.status === 503) { // лимит у каждой модели свой — пробуем следующую
+              lastError = new Error(response.status === 429 ? "Дневной лимит бесплатного Gemini исчерпан (у моделей: " + models.slice(0, models.indexOf(model) + 1).join(", ") + "). Если ошибка на всех моделях — подождите (лимит обновляется раз в сутки) или включите оплату / создайте новый ключ в другом проекте Google AI Studio." : `Gemini перегружен (${model}), пробую другую модель…`);
+              lastError.quota = true; continue;
+            }
             if (response.status === 404 || /not found|not supported|no longer available/i.test(msg)) {
               lastError = new Error(`Модель ${model}: ${msg}`);
               continue;
@@ -927,6 +931,7 @@
         }
       }
 
+      if (lastError && lastError.quota) throw new Error(lastError.message.replace(/\(у моделей: [^)]*\)/, "(на всех " + models.length + " моделях)"));
       throw lastError || new Error("Не удалось распознать лист ни одной из моделей Gemini.");
     }
 
