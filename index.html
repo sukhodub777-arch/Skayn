@@ -1354,7 +1354,7 @@
           const ends = entries.map(e => e.end).join("/");
           return `<td class="px-1.5 py-1.5 border border-gray-200 text-center">${starts}</td>
                   <td class="px-1.5 py-1.5 border border-gray-200 text-center">${ends}</td>
-                  <td class="px-1.5 py-1.5 border border-gray-200 text-center font-bold text-emerald-700">${h.toFixed(2)}${Math.abs(g - h) > 0.001 ? `<div class="text-[9px] font-normal text-gray-400">${g.toFixed(2)}</div>` : ""}</td>`;
+                  <td class="px-1.5 py-1.5 border border-gray-200 text-center font-bold text-emerald-700">${h.toFixed(2)}</td>`;
         }).join("");
 
         const rowBg = idx % 2 === 0 ? "bg-white" : "bg-gray-50";
