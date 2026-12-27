@@ -2790,10 +2790,12 @@
     const normT = t => { const m = String(t || "").trim().match(/^(\d{1,2})[:.](\d{2})/); return m ? m[1].padStart(2, "0") + ":" + m[2] : String(t || "").trim(); };
     // день: старт 04:00–17:59, ночь: остальное — как на вкладке «Смена»
     const entKind = t => { const m = timeToMinutes(normT(t)); return m >= 240 && m < 1080 ? "day" : "night"; };
-    function compareSheet(rows, day) {
+    const rowsKind = rows => { const cnt = { day: 0, night: 0 }; rows.forEach(r => { if (/^\d{1,2}[:.]\d{2}/.test(String(r.start || "").trim())) cnt[entKind(r.start)]++; }); return cnt.day === cnt.night ? null : cnt.day > cnt.night ? "day" : "night"; };
+    function compareSheet(rows, day, otherRows) {
       // какая это смена — по времени начала в строках листа; сверяем только людей этой смены
-      const cnt = { day: 0, night: 0 }; rows.forEach(r => { if (/^\d{1,2}[:.]\d{2}/.test(String(r.start || "").trim())) cnt[entKind(r.start)]++; });
-      const kind = cnt.day === cnt.night ? null : cnt.day > cnt.night ? "day" : "night";
+      const kind = rowsKind(rows);
+      // «найден на другом листе» — только на листах этой же смены (день/ночь не смешиваем)
+      const onOther = new Set((otherRows || []).filter(r => !kind || !/^\d{1,2}[:.]\d{2}/.test(String(r.start || "").trim()) || entKind(r.start) === kind).map(r => normZz(r.zz || "")));
       const dayEntries = (day.entries || []).filter(e => !kind || entKind(e.start) === kind);
       const byZz = new Map(); dayEntries.forEach(e => { if (!byZz.has(e.zz)) byZz.set(e.zz, []); byZz.get(e.zz).push(e); });
       const issues = [], seen = new Set();
@@ -2807,7 +2809,7 @@
         if (!r.end) issues.push({ type: "time", row: i, text: `${zz} ${nm}: нет времени окончания на листе` });
         else if (!app.some(e => normT(e.start) === normT(r.start) && normT(e.end) === normT(r.end))) issues.push({ type: "time", row: i, text: `${zz} ${nm}: на листе ${r.start}–${r.end}, в приложении ${app.map(e => e.start + "–" + e.end).join(", ")}` });
       });
-      byZz.forEach((en, zz) => { if (!seen.has(zz)) issues.push({ type: "notonsheet", row: -1, text: `${zz} ${cleanEmployeeName(en[0].name)}: в приложении есть, на этом листе не найден` }); });
+      byZz.forEach((en, zz) => { if (!seen.has(zz) && !onOther.has(zz)) issues.push({ type: "notonsheet", row: -1, text: `${zz} ${cleanEmployeeName(en[0].name)}: в приложении есть, на этом листе не найден` }); });
       return issues;
     }
     async function checkSheet(id, silent) {
@@ -2818,10 +2820,22 @@
       try {
         const rows = await callGeminiVisionWithFallback(apiKey, rec.img, "image/jpeg", CHECK_PROMPT);
         const clean = rows.map(r => ({ zz: normZz(r.zz || ""), name: String(r.name || ""), start: String(r.start || ""), end: String(r.end || ""), signed: r.signed !== false, box: Array.isArray(r.box) && r.box.length === 4 ? r.box.map(Number) : null }));
-        const issues = compareSheet(clean, ensureDay(shiftDateInput.value));
+        // одна смена может быть на нескольких листах (20 строк на лист) — «не найден» только если нет ни на одном
+        const day = ensureDay(shiftDateInput.value);
+        const others = (sheetsCache || []).filter(it => it.id !== id && it.meta && Array.isArray(it.meta.rows));
+        const issues = compareSheet(clean, day, others.flatMap(it => it.meta.rows));
         const meta = { checkedAt: new Date().toISOString(), rows: clean, issues };
         await sb.rpc("update_sheet_meta", rpcArgs({ p_id: id, p_meta: meta }));
         rec.meta = meta; sheetRec.set(id, rec);
+        for (const it of others) { // пересчитать остальные листы дня с учётом этого
+          const oRows = [clean, ...others.filter(x => x.id !== it.id).map(x => x.meta.rows)].flat();
+          const oIssues = compareSheet(it.meta.rows, day, oRows);
+          if (JSON.stringify(oIssues) !== JSON.stringify(it.meta.issues || [])) {
+            const m2 = { ...it.meta, issues: oIssues };
+            await sb.rpc("update_sheet_meta", rpcArgs({ p_id: it.id, p_meta: m2 }));
+            if (sheetRec.has(it.id)) sheetRec.get(it.id).meta = m2;
+          }
+        }
         if (!silent) toast(issues.length ? trText("Замечаний:") + " " + issues.length : trText("Замечаний нет ✅"));
         await refreshSheets(); if (!silent) openSheetView(id);
         return issues.length;
