@@ -2788,14 +2788,20 @@
 [{"zz":"ZZ00345","name":"Yevhen Sukhodub","start":"06:00","end":"18:00","signed":true,"box":[ymin,xmin,ymax,xmax]}]
 Правила: zz — напечатанный номер; name — напечатанные имя и фамилия; start и end — время HH:MM, если не указано — пустая строка; signed — true только если в колонке SIGNATURE есть рукописная подпись (росчерк, фамилия, закорючка); box — рамка ВСЕЙ строки в координатах 0–1000 (сверху, слева, снизу, справа).`;
     const normT = t => { const m = String(t || "").trim().match(/^(\d{1,2})[:.](\d{2})/); return m ? m[1].padStart(2, "0") + ":" + m[2] : String(t || "").trim(); };
+    // день: старт 04:00–17:59, ночь: остальное — как на вкладке «Смена»
+    const entKind = t => { const m = timeToMinutes(normT(t)); return m >= 240 && m < 1080 ? "day" : "night"; };
     function compareSheet(rows, day) {
-      const byZz = new Map(); (day.entries || []).forEach(e => { if (!byZz.has(e.zz)) byZz.set(e.zz, []); byZz.get(e.zz).push(e); });
+      // какая это смена — по времени начала в строках листа; сверяем только людей этой смены
+      const cnt = { day: 0, night: 0 }; rows.forEach(r => { if (/^\d{1,2}[:.]\d{2}/.test(String(r.start || "").trim())) cnt[entKind(r.start)]++; });
+      const kind = cnt.day === cnt.night ? null : cnt.day > cnt.night ? "day" : "night";
+      const dayEntries = (day.entries || []).filter(e => !kind || entKind(e.start) === kind);
+      const byZz = new Map(); dayEntries.forEach(e => { if (!byZz.has(e.zz)) byZz.set(e.zz, []); byZz.get(e.zz).push(e); });
       const issues = [], seen = new Set();
       rows.forEach((r, i) => {
         const zz = normZz(r.zz || ""), nm = r.name || "";
         if (!/^ZZ\d{5}$/.test(zz)) return issues.push({ type: "unreadable", row: i, text: `Строка ${i + 1}: номер ZZ не разобран (${r.zz || "—"})` });
         seen.add(zz);
-        const app = byZz.get(zz);
+        const allApp = (day.entries || []).filter(e => e.zz === zz), app = allApp.length ? allApp : null;
         if (!app) return issues.push({ type: "missing", row: i, text: `${zz} ${nm}: есть на листе, но НЕ добавлен в приложение` });
         if (r.signed === false) issues.push({ type: "unsigned", row: i, text: `${zz} ${nm}: нет подписи на листе` });
         if (!r.end) issues.push({ type: "time", row: i, text: `${zz} ${nm}: нет времени окончания на листе` });
